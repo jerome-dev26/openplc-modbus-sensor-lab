@@ -1,0 +1,14 @@
+{
+  "pouOffsets": {
+    "main": {
+      "kind": "PROGRAM",
+      "startLine": 8,
+      "endLine": 24
+    },
+    "alarm_check": {
+      "kind": "PROGRAM",
+      "startLine": 26,
+      "endLine": 38
+    }
+  }
+}

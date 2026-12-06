@@ -1,0 +1,92 @@
+{
+  "version": 2,
+  "md5": "354c628039b97d79a395618c7a40a105",
+  "typeTags": {
+    "BOOL": 0,
+    "SINT": 1,
+    "USINT": 2,
+    "INT": 3,
+    "UINT": 4,
+    "DINT": 5,
+    "UDINT": 6,
+    "LINT": 7,
+    "ULINT": 8,
+    "REAL": 9,
+    "LREAL": 10,
+    "BYTE": 11,
+    "WORD": 12,
+    "DWORD": 13,
+    "LWORD": 14,
+    "TIME": 15,
+    "DATE": 16,
+    "TOD": 17,
+    "DT": 18,
+    "STRING": 19,
+    "WSTRING": 20
+  },
+  "arrays": [
+    {
+      "index": 0,
+      "count": 4
+    },
+    {
+      "index": 1,
+      "count": 1
+    },
+    {
+      "index": 2,
+      "count": 2
+    }
+  ],
+  "leaves": [
+    {
+      "arrayIdx": 0,
+      "elemIdx": 0,
+      "path": "TEMP",
+      "type": "INT",
+      "size": 2
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 1,
+      "path": "HIGH_ALARM",
+      "type": "BOOL",
+      "size": 1
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 2,
+      "path": "GVL.TEMP",
+      "type": "INT",
+      "size": 2
+    },
+    {
+      "arrayIdx": 0,
+      "elemIdx": 3,
+      "path": "GVL.HIGH_ALARM",
+      "type": "BOOL",
+      "size": 1
+    },
+    {
+      "arrayIdx": 1,
+      "elemIdx": 0,
+      "path": "INSTANCE0.RISING",
+      "type": "BOOL",
+      "size": 1
+    },
+    {
+      "arrayIdx": 2,
+      "elemIdx": 0,
+      "path": "INSTANCE1._TMP_GT6941855_ENO",
+      "type": "BOOL",
+      "size": 1
+    },
+    {
+      "arrayIdx": 2,
+      "elemIdx": 1,
+      "path": "INSTANCE1._TMP_GT6941855_OUT",
+      "type": "BOOL",
+      "size": 1
+    }
+  ]
+}
