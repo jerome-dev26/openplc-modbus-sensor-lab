@@ -1,2 +1,0 @@
-#pragma once
-#define PROGRAM_MD5 "354c628039b97d79a395618c7a40a105"
