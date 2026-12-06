@@ -44,7 +44,9 @@ This is the first stage of a larger project on moving industrial sensor data int
 
 ```
 openplc-modbus-sensor-lab/
-├── plc/             # OpenPLC Editor project files
+├── devices/         # OpenPLC Editor project files
+├── pous/            # OpenPLC Editor project files
+├── project.json/    # OpenPLC Editor project files
 ├── docs/            # Screenshots
 ├── read_plc.py      # Modbus client
 ├── .gitignore
