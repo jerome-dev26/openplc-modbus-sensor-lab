@@ -50,8 +50,11 @@ openplc-modbus-sensor-lab/
 ├── docs/            # Screenshots
 ├── read_plc.py      # Modbus client
 ├── .gitignore
+├── .gitattributes
 └── README.md
 ```
+
+> `pous/programs/` holds the PLC programs: `main` (Structured Text, saved as `.st`) and `alarm_check` (Ladder Diagram, saved as `.ld`). GitHub's language detector misreads these extensions as Smalltalk and Linker Script, so they are excluded from the language statistics.
 
 ## The PLC program
 
