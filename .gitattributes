@@ -1,1 +1,2 @@
-pous/** linguist-vendored
+*.ld linguist-vendored
+*.st linguist-vendored
