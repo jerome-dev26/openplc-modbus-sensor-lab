@@ -12,8 +12,8 @@ TEMP_REGISTER = 0
 ALARM_COIL = 0
 
 # Local AWS emulator only
-ENDPOINT = "http://localhost:4566"
-PROFILE = "floci"
+ENDPOINT = "http://localhost:4567"
+PROFILE = "floci-sender"
 QUEUE_NAME = "plc-telemetry"
 DEVICE_ID = "plc-lab-1"
 
