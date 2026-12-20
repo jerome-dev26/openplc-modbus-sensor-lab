@@ -1,22 +1,24 @@
 # openplc-modbus-sensor-lab
 
-A small industrial (OT) lab: a PLC program simulates a temperature sensor and a high-temperature alarm, serves both over Modbus TCP, and a Python client reads them live.
+A small industrial (OT) to cloud lab. A PLC program simulates a temperature sensor and a high-temperature alarm and serves both over Modbus TCP. A Python forwarder reads them and sends each reading to an encrypted AWS SQS queue, using an identity that is only allowed to send.
 
-This is the first stage of a larger project on moving industrial sensor data into the cloud (AWS) securely. See the [Roadmap](#roadmap).
+The cloud side runs against [floci](https://floci.io), a free local AWS emulator, so it costs nothing and cannot touch a real AWS account. See [Limits and honesty notes](#limits-and-honesty-notes) for what this does and does not prove.
 
 ## What it does
 
 - **Simulates a temperature sensor.** A Structured Text (ST) program moves a value between 20 and 80 in a triangle wave.
 - **Raises an alarm.** A Ladder Diagram (LD) program turns on `high_alarm` when the temperature is above 70.
 - **Publishes the data over Modbus TCP.** The OpenPLC Runtime serves the values on port 502.
-- **Reads them from outside the PLC.** A Python script polls the Modbus server once per second and prints the values.
+- **Forwards readings to the cloud.** `forward_to_sqs.py` polls Modbus once per second and sends a JSON message to an SQS queue.
+- **Applies least privilege.** The forwarder uses an IAM user that can only send to one queue and can use one KMS key to encrypt. It cannot read, list or delete anything.
 
 ```
-| main (ST)           |        | OpenPLC Runtime (Docker)  |  TCP   | read_plc.py      |
-|  simulates temp     | -----> |  Modbus server, port 502  | -----> |  polls once/sec  |
-| alarm_check (LD)    |        |  holding reg + coil       |  502   |  prints values   |
-|  temp > 70 -> alarm |	       |			   |	    |		       |
-
++-------------------+     +-------------------------+     +--------------------+     +---------------------------+
+| main (ST)         |     | OpenPLC Runtime         |     | forward_to_sqs.py  |     | floci (local AWS)         |
+|  simulates temp   | --> |  Modbus TCP, port 502   | --> |  polls once/sec    | --> |  SQS queue, KMS-encrypted |
+| alarm_check (LD)  |     |  holding reg + coil     |     |  send-only IAM user|     |  plc-telemetry            |
+|  temp > 70: alarm |     +-------------------------+     +--------------------+     +---------------------------+
++-------------------+
 ```
 
 ## Screenshots
@@ -37,20 +39,24 @@ This is the first stage of a larger project on moving industrial sensor data int
 | OpenPLC Runtime | v4.4.0 (Docker) |
 | PLC languages | Structured Text, Ladder Diagram (IEC 61131-3) |
 | Protocol | Modbus TCP, port 502 |
-| Client | Python 3, [`pymodbus`](https://pypi.org/project/pymodbus/) |
+| Python libraries | `pymodbus`, `boto3` |
+| Cloud emulator | floci (Docker image `floci/floci`), SQS, IAM, KMS |
+| AWS CLI | v2 |
 | Host OS | Ubuntu |
 
 ## Repository layout
 
 ```
 openplc-modbus-sensor-lab/
-├── devices/         # OpenPLC Editor project files
-├── pous/            # OpenPLC Editor project files
-├── project.json/    # OpenPLC Editor project files
-├── docs/            # Screenshots
-├── read_plc.py      # Modbus client
-├── .gitignore
-├── .gitattributes
+├── devices/            # OpenPLC device and Modbus server configuration
+├── docs/               # Screenshots
+├── pous/programs/      # PLC programs: main (ST), alarm_check (LD)
+├── policies/           # IAM policy template for the sender
+├── scripts/            # setup-floci.sh: rebuilds the local cloud setup
+├── forward_to_sqs.py   # Modbus to SQS forwarder
+├── read_plc.py         # Modbus reader (prints values)
+├── project.json        # OpenPLC project file
+├── LICENSE
 └── README.md
 ```
 
@@ -80,7 +86,9 @@ IF temp <= 20 THEN rising := TRUE;  END_IF;
 | `temp` | INT | `%QW0` | Holding register | `0` | `400001` |
 | `high_alarm` | BOOL | `%QX0.0` | Coil | `0` | `000001` |
 
-Both programs run in the same cyclic task (`task0`, 20 ms), with `main` listed before `alarm_check`.
+Both programs run in the same cyclic task, with `main` listed before `alarm_check`.
+
+> The task scans much faster than the forwarder samples (once per second), so consecutive readings look like jumps along the triangle wave and not a smooth line.
 
 ## Getting started
 
@@ -89,6 +97,7 @@ Both programs run in the same cyclic task (`task0`, 20 ms), with `main` listed b
 - Docker
 - OpenPLC Editor 4.4.0
 - Python 3.9 or newer
+- AWS CLI v2 (used only against the local emulator)
 
 ### 1. Install the OpenPLC Runtime
 
@@ -103,73 +112,132 @@ This version runs in Docker, so there is no `systemctl` service. Use `docker log
 
 ### 2. Load the program
 
-1. Open the project in the OpenPLC Editor.
-2. Assign Modbus addresses. In the **Resource** tab, under *Global Variables*, set the Location for each variable:
-
-   | Variable | Location |
-   |---|---|
-   | `temp` | `%QW0` |
-   | `high_alarm` | `%QX0.0` |
-
-3. Publish those addresses. Open **Servers → modbus_server** and set the *Buffer Mapping*:
-
-   | Field | Value |
-   |---|---|
-   | Holding registers `%QW` | `1` |
-   | Coils `%QX` | `8` |
-
-   Leave the other fields at `0`. The *Address Mapping Reference* table on the same page should now list `%QW0` (Modbus offset 0) and `%QX0.0` to `%QX0.7`.
-4. Connect to the runtime. In **Device → Configuration**, select *OpenPLC Runtime v4*, enter the runtime's IP address and click **Connect**. The status shows `PLC: EMPTY` until a program is loaded.
-5. Build and upload the project. The console should end with `Upload complete` and `PLC started`, and the status should change to `PLC: RUNNING`.
+1. Open this project in the OpenPLC Editor.
+2. In the **Resource** tab, under *Global Variables*, set the Locations: `temp` at `%QW0` and `high_alarm` at `%QX0.0`.
+3. Open **Servers, modbus_server** and set the *Buffer Mapping*: holding registers `%QW` = `1` and coils `%QX` = `8`. Leave the other fields at `0`.
+4. In **Device, Configuration**, select *OpenPLC Runtime v4*, enter `127.0.0.1` (the runtime is on the same machine) and click **Connect**.
+5. Build and upload. The console should end with `Upload complete` and `PLC started`, and the status should read `PLC: RUNNING`.
 
 > If the build fails with *"located variables have no producer"*, the Modbus server isn't publishing the addresses yet. Recheck steps 2 and 3.
 
-### 3. Check that Modbus is listening
+### 3. Check Modbus is serving
 
 ```bash
 sudo ss -tlnp | grep 502
+python read_plc.py
 ```
 
-You should see `plc_main` listening on port 502.
+### 4. Start the local AWS emulator
 
-### 4. Run the Python client
+Run floci with IAM enforcement switched on. Without it the emulator accepts every request and the least-privilege policy proves nothing.
+
+```bash
+docker run -d --name floci-iam \
+  -p 127.0.0.1:4567:4566 \
+  -e FLOCI_SERVICES_IAM_ENFORCEMENT_ENABLED=true \
+  --restart unless-stopped \
+  floci/floci:latest
+```
+
+The port is bound to `127.0.0.1`, so only your own machine can reach it.
+
+### 5. Create the AWS resources
+
+Create an AWS CLI profile named `floci` with dummy credentials that point at the emulator. Keep it separate from any real AWS profile:
+
+```bash
+aws configure set aws_access_key_id test --profile floci
+aws configure set aws_secret_access_key test --profile floci
+aws configure set region us-east-1 --profile floci
+aws configure set endpoint_url http://localhost:4567 --profile floci
+```
+
+Then run the setup script from the project folder:
+
+```bash
+bash scripts/setup-floci.sh
+```
+
+It creates a KMS key, an encrypted SQS queue (`plc-telemetry`), a send-only IAM user and a `floci-sender` profile. It refuses to run against any non-local endpoint. The emulator keeps its data in memory, so run the script again after the container restarts (start from a fresh container).
+
+### 6. Run the forwarder
 
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-pip install pymodbus
-python read_plc.py
+pip install pymodbus boto3
+python forward_to_sqs.py
 ```
 
 Example output:
 
 ```
-temp=63  high_alarm=False
-temp=62  high_alarm=False
-...
-temp=71  high_alarm=True
+sent: {'device_id': 'plc-lab-1', 'timestamp': '2026-12-15T15:09:53+00:00', 'temp': 53, 'high_alarm': False}
+sent: {'device_id': 'plc-lab-1', 'timestamp': '2026-12-15T15:09:54+00:00', 'temp': 57, 'high_alarm': False}
 ```
 
-Press `Ctrl+C` to stop.
+Stop it with `Ctrl+C`.
 
-## Security notes
+### 7. Read the messages as the owner
 
-This is a lab setup and is **not** hardened for production.
+```bash
+aws --profile floci --endpoint-url http://localhost:4567 sqs receive-message \
+  --queue-url http://localhost:4567/000000000000/plc-telemetry \
+  --max-number-of-messages 3
+```
 
-- **Modbus TCP has no authentication or encryption.** Anyone who can reach port 502 can read the values and, depending on configuration, write them.
-- In this setup the Modbus server listens on all interfaces (`0.0.0.0:502`). On a shared or untrusted network, restrict access with a host firewall.
-- The runtime's web/API port (8443) uses a self-signed certificate, so browsers show a warning.
-- No credentials are stored in this repository. The AWS stage will use least-privilege IAM roles and no long-lived keys.
+### 8. Prove the sender is restricted
+
+```bash
+Q=http://localhost:4567/000000000000/plc-telemetry
+aws --profile floci-sender sqs send-message --queue-url $Q --message-body '{"test":"allowed"}'
+aws --profile floci-sender sqs receive-message --queue-url $Q
+aws --profile floci-sender sqs list-queues
+```
+
+The send succeeds. The receive and list calls are denied with `AccessDeniedException`.
+
+## Security design
+
+| Area | Decision | Why |
+|---|---|---|
+| Identity | The forwarder uses its own IAM user, `plc-sender` | A leaked key cannot be used for anything outside this job |
+| Permissions | `sqs:SendMessage` and `sqs:GetQueueUrl` on one queue; `kms:GenerateDataKey` and `kms:Decrypt` on one key | Least privilege. The sender can deliver readings but cannot read, list or delete them |
+| Encryption at rest | SQS server-side encryption with a customer-managed KMS key | A second lock with its own access rules and audit trail |
+| Safety check | `forward_to_sqs.py` and the setup script refuse non-local endpoints | Prevents accidentally writing to a real AWS account |
+| Credentials | Dummy local keys only; nothing from `~/.aws/` is committed | No secrets in the repository |
+| Network exposure | Emulator bound to `127.0.0.1` | Not reachable from other machines |
+
+## Limits and honesty notes
+
+- **The cloud side is an emulator.** Floci accepts any credentials by default. IAM enforcement is an opt-in setting, and I turned it on. The denied `receive-message` and `list-queues` calls above show that the SQS permissions are enforced there.
+- **KMS permissions are not verified.** On real AWS, sending to a queue encrypted with a customer-managed key fails unless the sender may use the key. The policy grants that, but I have not confirmed that floci checks it. This should be tested on a real AWS account with a billing alarm in place.
+- **Modbus TCP has no authentication or encryption.** Anyone who can reach port 502 can read the values and, depending on configuration, write them. The runtime listens on all interfaces (`0.0.0.0:502`), so on a shared network restrict it with a host firewall or stop the containers when not in use.
+- **The runtime's web/API ports (8443, 8445)** use a self-signed certificate, so browsers show a warning.
+- **Fake readings are possible.** The sender can inject false data into the queue if its keys leak. The current design limits what else an attacker can do, but it does not authenticate the data itself.
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| `Connection refused` on port 502 | The PLC isn't running. Check `docker logs openplc-runtime 2>&1 \| grep "PLC State" \| tail -3`. If it is `EMPTY`, `STOPPED` or `ERROR`, reconnect the Editor to `127.0.0.1` and upload again |
+| Runtime log: *watchdog fault, restarting in SAFE MODE, PLC program will NOT be loaded* | The PLC loop stalled (for example the machine slept or was overloaded). Upload the program again from the Editor |
+| Editor shows `PLC: ERROR` on a `10.x.x.x` address | The machine's network address changed. Use `127.0.0.1` when the Editor and runtime share a machine |
+| `NonExistentQueue` or `UnrecognizedClientException` | The emulator restarted and lost its data. Recreate the container and run `scripts/setup-floci.sh` again |
+| Sender can read or list the queue | IAM enforcement is off. Start floci with `FLOCI_SERVICES_IAM_ENFORCEMENT_ENABLED=true` |
 
 ## Roadmap
 
 - [x] Simulated sensor and alarm logic (ST and LD)
 - [x] Modbus TCP server on the OpenPLC Runtime
 - [x] Python client reading live values
-- [ ] Forward readings to AWS with least-privilege access
-- [ ] Encrypt data in transit and at rest
-- [ ] Add logging and alerting on the cloud side
-- [ ] Document the threat model for connecting OT to the cloud
+- [x] Forward readings to an SQS queue
+- [x] Send-only IAM identity, with denied read and list verified on the emulator
+- [x] KMS-encrypted queue, with the whole setup scripted
+- [ ] Alerting: a Lambda function that reads the queue and notifies through SNS when `high_alarm` is true
+- [ ] Retry logic so the forwarder reconnects when the PLC restarts
+- [ ] Threat model for connecting OT to the cloud
+- [ ] Repeat the security checks on a real AWS account (with a billing alarm)
 
 ## Why this project
 
