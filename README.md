@@ -196,6 +196,8 @@ aws --profile floci-sender sqs list-queues
 ```
 
 The send succeeds. The receive and list calls are denied with `AccessDeniedException`.
+**Denied-Access**
+![Sender denied read and list](docs/access-denied.png)
 
 ## Security design
 
