@@ -16,6 +16,9 @@ admin() { aws --profile floci --endpoint-url "$EP" "$@"; }
 KEY_ARN=$(admin kms create-key --description "plc-telemetry queue key" \
   --query KeyMetadata.Arn --output text)
 KEY_ID="${KEY_ARN##*/}"
+echo "KMS key ARN: $KEY_ARN"
+[[ "$KEY_ARN" == arn:aws:kms:* ]] || { echo "Unexpected key ARN" >&2; exit 1; }
+
 admin kms create-alias --alias-name alias/plc-telemetry --target-key-id "$KEY_ID"
 
 admin sqs create-queue --queue-name plc-telemetry >/dev/null
@@ -25,6 +28,8 @@ admin sqs set-queue-attributes \
 
 POLICY_FILE=$(mktemp)
 sed "s|KMS_KEY_ARN_PLACEHOLDER|$KEY_ARN|" policies/plc-sender-policy.json > "$POLICY_FILE"
+python3 -m json.tool "$POLICY_FILE" > /dev/null || { cat "$POLICY_FILE" >&2; exit 1; }
+cat "$POLICY_FILE"
 
 admin iam create-policy --policy-name plc-sender \
   --policy-document "file://$POLICY_FILE" >/dev/null
